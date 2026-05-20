@@ -54,7 +54,12 @@ export default function Sidebar() {
                 Orders
               </a>
             </li> 
-            <li>
+            <li style={{ marginTop: "15px" }}>
+              <a href="/api/backup" style={{ color: "white", textDecoration: "none" }}>
+                Backup
+              </a>
+            </li>
+            <li style={{ marginTop: "15px" }}>
               <a href="/" style={{ color: "white", textDecoration: "none" }}>
                 Logout
               </a>
