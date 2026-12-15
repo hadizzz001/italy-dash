@@ -20,6 +20,7 @@ export default function AddProduct() {
   const [colorQuantities, setColorQuantities] = useState({});
   const [colorSizes, setColorSizes] = useState({}); 
   const [discount, setDiscount] = useState('');
+  const [sku, setSku] = useState('');
 
 
 
@@ -124,6 +125,7 @@ export default function AddProduct() {
 
     const payload = {
       title,
+      sku: sku.trim().toUpperCase(),
       description,
       price: Number(price).toFixed(2),
       discount: discount ? Number(discount).toFixed(2) : null,
@@ -259,6 +261,14 @@ export default function AddProduct() {
 
 
       
+<input
+  type="text"
+  placeholder="SDI code, e.g. SDIG023 (staff only, never shown to customers)"
+  value={sku}
+  onChange={(e) => setSku(e.target.value)}
+  className="w-full border p-2 mb-4 font-mono"
+/>
+
 <input
   type="number"
   step="0.01"

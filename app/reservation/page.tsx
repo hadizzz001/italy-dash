@@ -3,6 +3,7 @@
 import Link from "next/link";
 import ExportButton from "../components/ExportExcel";
 import { useState, useEffect } from "react";
+import { SALE_STATUS, statusClass, moneyRange, when, scentoOneOrderUrl } from "../utils/scentoOneView";
 import { redirect, useRouter } from 'next/navigation';
 
 
@@ -18,6 +19,11 @@ const page = () => {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [totals, setTotals] = useState({});
+  // SCENTO ONE orders: same database, shown here read-only (app/utils/scentoOne.js).
+  const [view, setView] = useState("website");
+  const [oneOrders, setOneOrders] = useState<any[] | null>(null);
+  const [oneLimit, setOneLimit] = useState(0);
+  const [oneError, setOneError] = useState("");
 
 
   const filteredData = allTemp?.filter((post) => {
@@ -39,6 +45,20 @@ const page = () => {
 
     return clientMatch && receiptMatch && dateInRange;
   });
+
+  // The same filters for SCENTO ONE orders: client name, order number, and whole days from / to.
+  const oneFiltered = oneOrders?.filter((o) => {
+    const at = new Date(o.createdAt);
+    const from = fromDate ? new Date(`${fromDate}T00:00:00`) : null;
+    const to = toDate ? new Date(`${toDate}T23:59:59.999`) : null;
+    return (
+      (!filterClientName || (o.customer?.name || "").toLowerCase().includes(filterClientName.toLowerCase())) &&
+      (!filterReceiptNum || (o.number || "").toLowerCase().includes(filterReceiptNum.toLowerCase())) &&
+      (!from || at >= from) &&
+      (!to || at <= to)
+    );
+  });
+  const onePending = oneOrders ? oneOrders.filter((o) => o.status === "PENDING").length : 0;
 
 
 
@@ -94,7 +114,27 @@ const page = () => {
   // Fetch products and categories on load
   useEffect(() => {
     fetchProducts();
+    fetchScentoOne();
+    if (new URLSearchParams(window.location.search).get("tab") === "one") setView("one");
   }, []);
+
+  const fetchScentoOne = async () => {
+    try {
+      const response = await fetch("/api/scento-one-orders", { cache: "no-store" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Could not load the SCENTO ONE orders.");
+      setOneOrders(data.orders);
+      setOneLimit(data.limit);
+      setOneError("");
+    } catch (e: any) {
+      setOneError(e.message);
+    }
+  };
+
+  const showView = (v) => {
+    setView(v);
+    window.history.replaceState(null, "", v === "one" ? "/reservation?tab=one" : "/reservation");
+  };
 
   const fetchProducts = async () => {
     const response = await fetch('/api/order');
@@ -319,6 +359,23 @@ const calculateOrderTotal = async (order) => {
 
   return (
     <div className="container text-[12px]">
+      <div className="flex items-center space-x-2 mb-3">
+        <button
+          type="button"
+          onClick={() => showView("website")}
+          className={`px-3 py-2 text-sm ${view === "website" ? "bg-black text-white" : "border bg-white"}`}
+        >
+          Website orders{Array.isArray(allTemp) ? ` (${allTemp.length})` : ""}
+        </button>
+        <button
+          type="button"
+          onClick={() => showView("one")}
+          className={`px-3 py-2 text-sm ${view === "one" ? "bg-black text-white" : "border bg-white"}`}
+        >
+          SCENTO ONE orders{oneOrders ? ` (${oneOrders.length})` : ""}
+          {onePending > 0 && <span className="ml-2 px-2 rounded bg-yellow-300 text-black">{onePending} pending</span>}
+        </button>
+      </div>
       <div className="flex justify-end items-center space-x-2 mb-4">
         <input
           type="text"
@@ -331,7 +388,7 @@ const calculateOrderTotal = async (order) => {
           type="text"
           value={filterReceiptNum}
           onChange={(e) => setFilterReceiptNum(e.target.value)}
-          placeholder="Filter by Receipt #"
+          placeholder={view === "one" ? "Filter by Order #" : "Filter by Receipt #"}
           className="border p-1 text-xs"
         />
         <input
@@ -347,10 +404,13 @@ const calculateOrderTotal = async (order) => {
           className="border p-1 text-xs"
         />
 
-        <div className="text-xs">
-          <ExportButton allTemp={allTemp} />
-        </div>
+        {view === "website" && (
+          <div className="text-xs">
+            <ExportButton allTemp={allTemp} />
+          </div>
+        )}
       </div>
+      {view === "website" ? (
       <table className="table table-striped ">
         <thead>
           <tr>
@@ -446,6 +506,88 @@ const calculateOrderTotal = async (order) => {
           )}
         </tbody>
       </table>
+      ) : (
+        <>
+          <p className="text-gray-600 mb-2">
+            Orders made in SCENTO ONE, read from the same database. They are only shown here: to approve, reject or cancel one,
+            open it in SCENTO ONE. Rejecting or cancelling an order gives its website stock back by itself.
+          </p>
+          {oneError ? (
+            <p className="text-red-600 font-bold">{oneError}</p>
+          ) : (
+            <table className="table table-striped ">
+              <thead>
+                <tr>
+                  <th scope="col">Order #</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Client Name</th>
+                  <th scope="col">Salesperson</th>
+                  <th scope="col">Total (net)</th>
+                  <th scope="col">Total Items</th>
+                  <th scope="col">Date</th>
+                  <th scope="col">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {!oneOrders ? (
+                  <tr>
+                    <td colSpan={8} className="text-center">Loading…</td>
+                  </tr>
+                ) : oneFiltered.length > 0 ? (
+                  oneFiltered.map((o) => (
+                    <tr key={o.id}>
+                      <td className="font-mono">{o.number}</td>
+                      <td>
+                        <span className={`px-2 py-1 rounded whitespace-nowrap ${statusClass(o.status)}`}>
+                          {SALE_STATUS[o.status] || o.status}
+                        </span>
+                        {o.flags?.length > 0 && (
+                          <div className="text-yellow-800 mt-1">
+                            {o.flags.length} review note{o.flags.length > 1 ? "s" : ""}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {o.customer?.name}
+                        <div className="text-gray-500">{o.customer?.customerCode ? `ID ${o.customer.customerCode}` : "new customer"}</div>
+                      </td>
+                      <td>
+                        {o.repName}
+                        <div className="text-gray-500">{o.repCode}</div>
+                      </td>
+                      <td>{moneyRange(o.net, o.netHigh)}</td>
+                      <td>{o.totalQty}</td>
+                      <td>{when(o.createdAt)}</td>
+                      <td className="flex space-x-2">
+                        <a className="bg-black p-1 w-14 h-8 flex items-center justify-center" href={`/scento-one-order?id=${o.id}`}>
+                          View
+                        </a>
+                        <a
+                          className="bg-blue-600 px-2 h-8 flex items-center justify-center whitespace-nowrap"
+                          href={scentoOneOrderUrl(o.id)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Open in SCENTO ONE
+                        </a>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={8} className="text-center">
+                      {oneOrders.length ? "No matching records found." : "No SCENTO ONE orders yet."}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          )}
+          {oneOrders && oneLimit > 0 && oneOrders.length >= oneLimit && (
+            <p className="text-gray-600">Showing the newest {oneLimit}. Older orders are in SCENTO ONE.</p>
+          )}
+        </>
+      )}
     </div>
 
   )

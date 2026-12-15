@@ -7,6 +7,7 @@ export async function POST(req) {
     const body = await req.json();
     const {
       title,
+      sku,
       description,
       price,
       discount,
@@ -26,6 +27,7 @@ export async function POST(req) {
     const product = await prisma.product.create({
       data: {
         title,
+        ...(sku !== undefined && { sku: sku ? String(sku).trim().toUpperCase() : null }), // only when sent
         description,
         price,
         discount,

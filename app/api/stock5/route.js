@@ -1,37 +1,20 @@
-// app/api/stock2/route.js
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+// app/api/stock5/route.js
+// Raise one colour and size of a collection: body "id,qty,color,size".
+// One stock is shared with the website and the SCENTO ONE sales portal, so the
+// change is made safely even while orders come in (see app/utils/stockDb.js).
+import { changeVariantStock, readParts, reply } from '../../utils/stockDb';
 
-export async function PATCH(request, { params }) {
-  const bodyText = await request.text();  
-  const [id, qtyStr, color, size] = bodyText.split(',');
-  const quantity = parseInt(qtyStr, 10);
+const toQty = (v) => {
+  const n = parseInt(v, 10);
+  return n > 0 ? n : NaN;
+};
 
+export async function PATCH(request) {
   try {
-    const product = await prisma.product.findUnique({ where: { id } });
-    if (!product) return new Response(JSON.stringify({ error: 'Product not found' }), { status: 404 });
-
-    const colorList = product.color || [];
-    const colorIndex = colorList.findIndex(c => c.color === color);
-    if (colorIndex === -1) return new Response(JSON.stringify({ error: 'Color not found' }), { status: 400 });
-
-    const sizes = colorList[colorIndex].sizes || [];
-    const sizeIndex = sizes.findIndex(s => s.size === size);
-
-    if (sizeIndex === -1) {
-      return new Response(JSON.stringify({ error: 'Size not found' }), { status: 400 });
-    }
-
-    sizes[sizeIndex].qty += quantity;  // <-- changed from -= to +=
-    colorList[colorIndex].sizes = sizes;
-
-    const updated = await prisma.product.update({
-      where: { id },
-      data: { color: colorList },
-    });
-
-    return new Response(JSON.stringify(updated), { status: 200 });
+    const [id, qty, color, size] = await readParts(request);
+    return reply(await changeVariantStock(id, color, size, toQty(qty)));
   } catch (error) {
+    console.error('Error in /api/stock5 PATCH:', error);
     return new Response(JSON.stringify({ error: error.message }), { status: 500 });
   }
 }

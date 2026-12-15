@@ -5,6 +5,7 @@ import Upload from '../components/Upload';
 import dynamic from 'next/dynamic';
 import 'react-quill/dist/quill.snow.css';
 import ExportToExcel from '../components/ExportToExcel';
+import { extractSku } from '../utils/sku';
 
 const ReactQuill = dynamic(() => import('react-quill'), { ssr: false });
 
@@ -20,6 +21,21 @@ export default function ProductTable() {
   useEffect(() => {
     fetchProducts();
     fetchCategories(); 
+  }, []);
+
+  // The stock is shared with website and SCENTO ONE portal orders, so keep this
+  // list current while it is open: refresh when you come back to the tab, and
+  // every 2 minutes while it is on screen (nothing runs in a hidden tab).
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') fetchProducts();
+    };
+    const timer = setInterval(refresh, 120000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, []);
 
  
@@ -77,6 +93,12 @@ export default function ProductTable() {
       if (response.ok) {
         alert('Product updated successfully');
         setEditingProduct(null);
+        fetchProducts();
+      } else if (response.status === 409) {
+        // An order changed the stock while the form was open. Nothing was saved.
+        const { stock } = await response.json().catch(() => ({ stock: null }));
+        alert(`Not saved: the stock changed to ${stock} while you were editing (an order came in). Check the stock in the form, then save again.`);
+        setEditingProduct((p) => (p ? { ...p, stock } : p));
         fetchProducts();
       } else {
         console.error('Failed to update product');
@@ -150,6 +172,7 @@ export default function ProductTable() {
         <thead>
           <tr className="bg-gray-100">
             <th className="border p-2">Title</th>
+            <th className="border p-2">SDI code</th>
             <th className="border p-2">Pic</th>
             <th className="border p-2">Discount (USD)</th>
             <th className="border p-2">Category</th>
@@ -214,6 +237,7 @@ export default function ProductTable() {
               <tr key={product.id} className={rowClass}>
 
                 <td className="border p-2">{product.title}</td>
+                <td className="border p-2 font-mono">{extractSku(product) || <span className="text-red-600">missing</span>}</td>
                 <td className="border p-2">
                   {isVideo ? (
                     <video controls className="w-24 h-auto">
@@ -333,6 +357,7 @@ function EditProductForm({ product, onCancel, onSave }) {
   const [type, setType] = useState(product.type || "single");
   const [price, setPrice] = useState(product.price);
   const [discount, setDiscount] = useState(product.discount);
+  const [sku, setSku] = useState(extractSku(product));
   const [selectedCategory, setSelectedCategory] = useState(product.category || ""); 
 
  
@@ -374,12 +399,14 @@ function EditProductForm({ product, onCancel, onSave }) {
     onSave({
       ...product,
       title,
+      sku: sku.trim().toUpperCase(),
       description,
       price: Number(price).toFixed(2),
       discount: Number(discount).toFixed(2),
       img,
       category: selectedCategory,
       type,
+      stockWas: product.stock ?? null, // the stock when this form was opened
       ...(type === 'single' && { stock: stock }),
       ...(type === 'collection' && {
         color: Object.entries(selectedColors).map(([colorName, data]) => {
@@ -487,6 +514,10 @@ function EditProductForm({ product, onCancel, onSave }) {
 
 
 
+      <div className="mt-4">
+        <label className="text-sm font-bold">SDI code (staff only, never shown to customers). Products in the SCENTO ONE list always use their SCENTO ONE code.</label>
+        <input type="text" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="e.g. SDIG023" className="w-full border p-2 mb-2 font-mono" />
+      </div>
       <div className="mt-4">
         <label className="text-sm font-bold">Price</label>
         <input type="number" value={price} onChange={(e) => setPrice(e.target.value)} className="w-full border p-2 mb-2" />

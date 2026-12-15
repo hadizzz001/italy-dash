@@ -1,36 +1,18 @@
 // app/api/stock/route.js
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+// Lower a single product: body "id,qty" (adding an item to an order).
+// One stock is shared with the website and the SCENTO ONE sales portal, so the
+// change is made safely even while orders come in (see app/utils/stockDb.js).
+import { changeSingleStock, readParts, reply } from '../../utils/stockDb';
 
-export async function PATCH(request, { params }) { 
-const bodyText = await request.text(); // instead of request.json()
-const [id, qty] = bodyText.split(',');
+const toQty = (v) => {
+  const n = parseInt(v, 10);
+  return n > 0 ? n : NaN;
+};
 
+export async function PATCH(request) {
   try {
-    const product = await prisma.product.findUnique({ where: { id } });
-    if (!product) {
-      return new Response(JSON.stringify({ error: 'Product not found' }), { status: 404 });
-    }
-
-    // Ensure it's type 'single' and stock is a string
-    if (product.type !== 'single') {
-      return new Response(JSON.stringify({ error: 'Invalid product type' }), { status: 400 });
-    }
-
-    const currentStock = parseInt(product.stock, 10);
-
-    if (isNaN(currentStock) || currentStock < qty) {
-      return new Response(JSON.stringify({ error: 'Insufficient stock' }), { status: 400 });
-    }
-
-    const updatedStock = String(currentStock - qty);
-
-    const updatedProduct = await prisma.product.update({
-      where: { id },
-      data: { stock: updatedStock },
-    });
-
-    return new Response(JSON.stringify(updatedProduct), { status: 200 });
+    const [id, qty] = await readParts(request);
+    return reply(await changeSingleStock(id, -toQty(qty)));
   } catch (error) {
     console.error('Error in /api/stock PATCH:', error);
     return new Response(JSON.stringify({ error: error.message }), { status: 500 });

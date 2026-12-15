@@ -3,6 +3,8 @@
 import React from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useState, useEffect } from "react";
+import { extractSku } from '../utils/sku';
+import { perTeStaffLabel } from '../utils/perTeCodes';
 
 
 
@@ -424,8 +426,20 @@ const calculateOrderTotal = async (orders) => {
                           <tr>
                             <td className="py-4">
                               <div className="flex items-center">
+                                <span className="font-mono font-bold mr-2 px-2 py-1 bg-yellow-200 rounded">{extractSku(temp) || 'NO CODE'}</span>
                                 <span className="font-semibold">{temp.title}</span>
                               </div>
+                              {((Array.isArray(temp.perTeStaff) && temp.perTeStaff.length > 0) ||
+                                (Array.isArray(temp.perTeChoices) && temp.perTeChoices.length > 0)) && (
+                                <ol className="mt-2 ml-5 list-decimal text-sm">
+                                  {(Array.isArray(temp.perTeStaff) && temp.perTeStaff.length > 0
+                                    ? temp.perTeStaff
+                                    : temp.perTeChoices.map(perTeStaffLabel)
+                                  ).map((line, i) => (
+                                    <li key={i} className={`font-mono ${String(line).startsWith('CHECK') ? 'text-red-600 font-bold' : ''}`}>{line}</li>
+                                  ))}
+                                </ol>
+                              )}
                             </td>
                             <td className="py-4">  <img src={temp.img[0]} width={40} height={40} /></td>
                             <td className="py-4">
