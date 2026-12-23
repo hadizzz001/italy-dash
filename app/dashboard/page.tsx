@@ -4,13 +4,63 @@ import { useState, useEffect } from 'react';
 import Upload from '../components/Upload';
 import dynamic from 'next/dynamic';
 import 'react-quill/dist/quill.snow.css';
+import { ChevronDownIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import ExportToExcel from '../components/ExportToExcel';
 import { extractSku } from '../utils/sku';
 
 const ReactQuill = dynamic(() => import('react-quill'), { ssr: false });
 
+const LOW_STOCK = 3; // fewer pieces than this is low stock
+
+// Bootstrap is loaded too and overrides some Tailwind classes (border, bg-white,
+// px-3, p-4...), so this page uses ring-* and sizes such as px-3.5 instead.
+const FIELD = 'w-full rounded-md py-2.5 ring-1 ring-inset ring-gray-300 focus:outline-none focus:ring-2 focus:ring-[#ab695d]';
+const TH = 'sticky top-0 z-10 whitespace-nowrap bg-gray-50 px-3.5 py-2.5 font-semibold shadow-[inset_0_-1px_0_#e5e7eb]';
+const TD = 'px-3.5 py-2.5 align-middle';
+const BADGE = 'whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium';
+const BUTTON = 'rounded-md px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset';
+const LINK = 'ml-2 font-medium text-[#924f48] underline';
+
+// Lower case, no accents, straight apostrophes: "hermes" finds "Hermès".
+const plain = (text) =>
+  String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[‘’]/g, "'");
+
+// Matches a title that has every word typed, in any order, or an SDI code: "SDIG023",
+// "sdig 023" and "023" all find it. Letters alone must be the start of the code:
+// otherwise the "di" of "dior" would match every SDI code.
+function matchesSearch(product, query) {
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  const title = plain(product.title);
+  if (words.every((word) => title.includes(word))) return true;
+  const code = plain(extractSku(product));
+  const typed = words.join('').replace(/-/g, '');
+  return code.startsWith(typed) || (/\d/.test(typed) && code.includes(typed));
+}
+
+const colorsOf = (product) => (Array.isArray(product.color) ? product.color : []);
+
+// Pieces in stock: the product's own stock, or the total of a collection's colors and sizes.
+function stockOf(product) {
+  if (product.type !== 'collection') return parseInt(product.stock) || 0;
+  return colorsOf(product)
+    .flatMap((c) => (c.sizes?.length ? c.sizes : [c]))
+    .reduce((sum, item) => sum + (parseInt(item.qty) || 0), 0);
+}
+
+// The discount price, or the price range of a collection's sizes.
+function priceOf(product) {
+  const prices = product.type === 'collection'
+    ? colorsOf(product).flatMap((c) => c.sizes || []).map((s) => Number(s.price))
+    : [];
+  if (prices.length === 0) return product.discount ? `$${product.discount}` : '—';
+  const min = Math.min(...prices).toFixed(2);
+  const max = Math.max(...prices).toFixed(2);
+  return min === max ? `$${min}` : `$${min} – $${max}`;
+}
+
 export default function ProductTable() {
   const [products, setProducts] = useState([]);
+  const [status, setStatus] = useState('loading'); // 'loading', 'ready' or 'error'
   const [categories, setCategories] = useState([]);
   const [editingProduct, setEditingProduct] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -41,12 +91,15 @@ export default function ProductTable() {
  
 
   const fetchProducts = async () => {
-    const response = await fetch('/api/products');
-    if (response.ok) {
-      const data = await response.json();
-      setProducts(data);
-    } else {
-      console.error('Failed to fetch products');
+    try {
+      const response = await fetch('/api/products');
+      if (!response.ok) throw new Error(`status ${response.status}`);
+      setProducts(await response.json());
+      setStatus('ready');
+    } catch (error) {
+      console.error('Failed to fetch products:', error);
+      // If only a refresh failed, keep the list that is already on screen.
+      setStatus((s) => (s === 'ready' ? s : 'error'));
     }
   };
 
@@ -80,6 +133,7 @@ export default function ProductTable() {
 
   const handleEdit = (product) => {
     setEditingProduct(product);
+    window.scrollTo(0, 0); // the form opens above the list
   };
 
   const handleUpdate = async (updatedProduct) => {
@@ -108,239 +162,151 @@ export default function ProductTable() {
     }
   };
 
-  // Filter products by search query
-  const filterBySearch = (product) => {
-    return product.title.toLowerCase().includes(searchQuery.toLowerCase());
-  };
+  const filteredProducts = products.filter(
+    (product) => (!selectedCategory || product.category === selectedCategory) && matchesSearch(product, searchQuery)
+  );
 
-  // Filter products by selected category
-  const filterByCategory = (product) => {
-    const isFilteredByCategory = selectedCategory ? product.category === selectedCategory : true;
-
-    return isFilteredByCategory;
-  };
-
-  // Apply both search and category filters
-  const filteredProducts = products.filter((product) => {
-    return filterBySearch(product) && filterByCategory(product);
-  });
-
-
-
+  // What the table says when it has no product to show.
+  let emptyText = 'No products match your search.';
+  if (status === 'loading') emptyText = 'Loading products…';
+  else if (status === 'error') emptyText = 'The products could not be loaded.';
+  else if (products.length === 0) emptyText = 'No products yet.';
 
   return (
-    <div className="max-w-7xl mx-auto p-4 text-[12px]">
+    <div className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-6 py-10 text-[13px] text-gray-900">
       {editingProduct && (
         <EditProductForm
+          key={editingProduct.id} // a fresh form per product, so one product is never saved over another
           product={editingProduct}
           onCancel={() => setEditingProduct(null)}
           onSave={handleUpdate}
         />
       )}
-      <h1 className="text-2xl font-bold mb-4">Product List</h1>
 
-      {/* Search Input */}
-      <div className="mb-4">
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full border p-2"
-          placeholder="Search by title..."
-        />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="m-0 text-2xl font-bold">Product List</h1>
+          <p className="mb-0 mt-1 text-gray-500" aria-live="polite">
+            {status === 'ready' ? `Showing ${filteredProducts.length} of ${products.length} products` : '\u00a0'}
+          </p>
+        </div>
+        <ExportToExcel products={products} />
       </div>
 
-      {/* Category Filter */}
-      <div className="mb-4">
-        <select
-          value={selectedCategory}
-          onChange={(e) => setSelectedCategory(e.target.value)}
-          className="w-full border p-2"
-        >
-          <option value="">Select a category</option>
-          {categories.map((category) => (
-            <option key={category.id} value={category.name}>
-              {category.name}
-            </option>
-          ))}
-        </select>
+      <div className="flex flex-wrap gap-3">
+        <div className="relative min-w-[min(220px,100%)] flex-1">
+          <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className={`${FIELD} pl-9 pr-2.5`}
+            placeholder="Search by title or SDI code"
+            aria-label="Search by title or SDI code"
+          />
+        </div>
+        <div className="relative w-52 max-w-full">
+          <select
+            value={selectedCategory}
+            onChange={(e) => setSelectedCategory(e.target.value)}
+            className={`${FIELD} appearance-none bg-transparent pl-3.5 pr-9`}
+            aria-label="Category"
+          >
+            <option value="">All categories</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.name}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDownIcon className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+        </div>
       </div>
 
-      <ExportToExcel products={products} />
+      <div className="rounded-xl ring-1 ring-gray-200 max-xl:overflow-x-auto xl:overflow-clip">
+        <table className="w-full min-w-[860px] text-left">
+          <thead>
+            <tr className="text-[11px] uppercase tracking-wide text-gray-500">
+              <th className={TH}>Title</th>
+              <th className={TH}>SDI code</th>
+              <th className={`${TH} text-right`}>Discount (USD)</th>
+              <th className={TH}>Category</th>
+              <th className={TH}>Type</th>
+              <th className={`${TH} text-right`}>Stock</th>
+              <th className={TH}>Colors & Qty</th>
+              <th className={`${TH} text-right`}>Actions</th>
+            </tr>
+          </thead>
 
-      <table className="table-auto w-full border-collapse border border-gray-200 mb-4">
-        <thead>
-          <tr className="bg-gray-100">
-            <th className="border p-2">Title</th>
-            <th className="border p-2">SDI code</th>
-            <th className="border p-2">Pic</th>
-            <th className="border p-2">Discount (USD)</th>
-            <th className="border p-2">Category</th>
-            <th className="border p-2">Type</th>
-            <th className="border p-2">Stock</th>
-            <th className="border p-2">Colors & Qty</th>
-            <th className="border p-2">Actions</th>
-          </tr>
-        </thead>
+          <tbody className="divide-y divide-gray-100">
+            {filteredProducts.map((product) => {
+              const code = extractSku(product);
+              const colors = product.type === 'single' ? [] : colorsOf(product);
+              const stock = stockOf(product);
+              const isOut = stock <= 0;
+              const isLow = !isOut && stock < LOW_STOCK;
 
-        <tbody>
-          {filteredProducts.map((product) => {
-            const fileUrl = product.img[0];
-            const isVideo = /\.(mp4|webm|ogg)$/i.test(fileUrl);
-            const isCollection = product.type === "collection";
-            const isSingle = product.type === "single";
-
-            // Stock Calculation Logic
-            const isOutOfStockSingle = isSingle && (product.stock === "0" || product.stock === 0 || product.stock === null);
-
-            const allColorsQtyZero = isCollection &&
-              product.color &&
-              product.color.length > 0 &&
-              product.color.every(c => !c.sizes && parseInt(c.qty) === 0);
-
-            const allSizesQtyZero = isCollection &&
-              product.color &&
-              product.color.length > 0 &&
-              product.color.every(c =>
-                Array.isArray(c.sizes) &&
-                c.sizes.length > 0 &&
-                c.sizes.every(s => parseInt(s.qty || 0) === 0)
+              return (
+                <tr key={product.id} className={`text-[13px] ${isOut ? 'bg-red-50' : isLow ? 'bg-amber-50' : 'hover:bg-gray-50'}`}>
+                  <td className={`${TD} font-medium`}>{product.title}</td>
+                  <td className={`${TD} whitespace-nowrap font-mono`}>
+                    {code || <span className={`${BADGE} bg-red-100 font-sans text-red-700`}>Missing</span>}
+                  </td>
+                  <td className={`${TD} whitespace-nowrap text-right tabular-nums`}>{priceOf(product)}</td>
+                  <td className={TD}>{product.category}</td>
+                  <td className={`${TD} capitalize`}>{product.type}</td>
+                  <td className={`${TD} whitespace-nowrap text-right tabular-nums`}>
+                    {isOut && <span className={`${BADGE} mr-1 bg-red-100 text-red-700`}>Out of stock</span>}
+                    {isLow && <span className={`${BADGE} mr-1 bg-amber-100 text-amber-800`}>Low stock</span>}
+                    {' '}{stock}
+                  </td>
+                  <td className={TD}>
+                    {colors.length > 0 ? (
+                      <ul className="m-0 list-none space-y-1 p-0">
+                        {colors.map((c, index) => (
+                          <li key={index}>
+                            <span className="font-medium capitalize">{c.color}</span>
+                            {': '}
+                            {c.sizes?.length ? c.sizes.map((s) => `${s.size} (${s.qty})`).join(', ') : c.qty}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <span className="text-gray-400">{product.type === 'collection' ? 'No colors' : '—'}</span>
+                    )}
+                  </td>
+                  <td className={`${TD} whitespace-nowrap text-right`}>
+                    <button type="button" onClick={() => handleEdit(product)} className={`${BUTTON} text-gray-700 ring-gray-300 hover:bg-gray-200`}>
+                      Edit
+                    </button>
+                    <button type="button" onClick={() => handleDelete(product.id)} className={`${BUTTON} ml-2 text-red-700 ring-red-200 hover:bg-red-100`}>
+                      Delete
+                    </button>
+                  </td>
+                </tr>
               );
+            })}
 
-            let totalStock = 0;
-            if (isSingle) {
-              totalStock = parseInt(product.stock || 0);
-            } else if (product.color && product.color.length > 0) {
-              product.color.forEach(c => {
-                if (Array.isArray(c.sizes) && c.sizes.length > 0) {
-                  totalStock += c.sizes.reduce((sum, s) => sum + parseInt(s.qty || 0), 0);
-                } else {
-                  totalStock += parseInt(c.qty || 0);
-                }
-              });
-            }
-
-            const isLowStock = totalStock > 0 && totalStock < 3;
-
-            let rowClass = "";
-            if (isOutOfStockSingle || allColorsQtyZero || allSizesQtyZero) {
-              rowClass = "bg-red-300";
-            } else if (isLowStock) {
-              rowClass = "bg-yellow-300";
-            }
-
-
-
-
-
-            return (
-              <tr key={product.id} className={rowClass}>
-
-                <td className="border p-2">{product.title}</td>
-                <td className="border p-2 font-mono">{extractSku(product) || <span className="text-red-600">missing</span>}</td>
-                <td className="border p-2">
-                  {isVideo ? (
-                    <video controls className="w-24 h-auto">
-                      <source src={fileUrl} type="video/mp4" />
-                      Your browser does not support the video tag.
-                    </video>
-                  ) : (
-                    <img src={fileUrl} alt="Product" className="w-24 h-auto" />
+            {filteredProducts.length === 0 && (
+              <tr className="text-[13px]">
+                <td colSpan={8} className="px-3.5 py-12 text-center text-gray-500">
+                  {emptyText}
+                  {status === 'error' && (
+                    <button type="button" onClick={() => { setStatus('loading'); fetchProducts(); }} className={LINK}>
+                      Try again
+                    </button>
                   )}
-                </td>
-                <td className="border p-2">
-                  {product.type === 'single' || (product.type === 'collection' && !product.color)
-                    ? (`$${product.discount}`)
-                    : (product.type === 'collection' && product.color && product.color.some(c => c.sizes?.length)
-                      ? (() => {
-                        const prices = product.color
-                          .flatMap(c => c.sizes || [])
-                          .map(s => s.price);
-
-                        if (prices.length === 0) return product.discount;
-
-                        const minPrice = Math.min(...prices);
-                        const maxPrice = Math.max(...prices);
-
-                        return minPrice === maxPrice
-                          ? `$${minPrice.toFixed(2)}`
-                          : `$${minPrice.toFixed(2)} - $${maxPrice.toFixed(2)}`;
-                      })()
-                      : `$${product.discount}`
-                    )
-                  }
-                </td>
-
-                <td className="border p-2">{product.category}</td>
-                <td className="border p-2">{product.type}</td>
-
-                <td className="border p-2">
-                  {product.type === 'single' && product.stock}
-
-                  {product.type === 'collection' && product.color && !product.color[0]?.sizes &&
-                    product.color.reduce((sum, c) => sum + (c.qty || 0), 0)
-                  }
-
-                  {product.type === 'collection' && product.color && product.color[0]?.sizes &&
-                    product.color.reduce(
-                      (colorSum, color) =>
-                        colorSum +
-                        (color.sizes
-                          ? color.sizes.reduce((sizeSum, s) => sizeSum + (s.qty || 0), 0)
-                          : 0),
-                      0
-                    )
-                  }
-                </td>
-
-                <td className="border p-2">
-                  {!isSingle && product.color && product.color.length > 0 ? (
-                    <ul className="space-y-1">
-                      {product.color.map((c, index) => (
-                        <li key={index}>
-                          <span className="font-semibold">{c.color}</span>
-                          {c.sizes && Array.isArray(c.sizes) ? (
-                            <ul className="ml-4 space-y-1 list-disc">
-                              {c.sizes.map((s, idx) => (
-                                <li key={idx}>
-                                  <span className="italic">{s.size}</span>: {s.qty}
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <>: {c.qty}</>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    isCollection ? 'No colors' : '—'
+                  {status === 'ready' && products.length > 0 && (
+                    <button type="button" onClick={() => { setSearchQuery(''); setSelectedCategory(''); }} className={LINK}>
+                      Clear filters
+                    </button>
                   )}
-                </td>
-
-
-                <td className="border p-2">
-                  <button
-                    onClick={() => handleEdit(product)}
-                    className="bg-yellow-500 text-white px-2 py-1 mr-2"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => handleDelete(product.id)}
-                    className="bg-red-500 text-white px-2 py-1"
-                  >
-                    Delete
-                  </button>
                 </td>
               </tr>
-            );
-          })}
-        </tbody>
-
-      </table>
-
-
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

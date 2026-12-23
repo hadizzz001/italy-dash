@@ -1,5 +1,6 @@
 'use client';
 import * as XLSX from 'xlsx';
+import { ArrowDownTrayIcon } from '@heroicons/react/24/outline';
 
 const ExportToExcel = ({ products }) => {
 const formatUSD = (value) => {
@@ -100,8 +101,14 @@ const formatUSD = (value) => {
   };
 
   return (
-    <button onClick={handleExport} className="px-4 py-2 bg-blue-600 text-white rounded mb-5">
-      Export
+    <button
+      type="button"
+      onClick={handleExport}
+      disabled={products.length === 0}
+      className="inline-flex items-center gap-2 rounded-md px-3.5 py-2.5 font-medium text-gray-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-100 disabled:opacity-50"
+    >
+      <ArrowDownTrayIcon className="h-4 w-4" />
+      Export to Excel
     </button>
   );
 };
