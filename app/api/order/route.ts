@@ -3,6 +3,10 @@
 import prisma from "../../../prisma";
 import { NextResponse } from "next/server";
 
+// Read on every visit: without this, Next.js saves this list once at build time, and
+// new orders (or orders just cancelled) would not show until the next deploy.
+export const dynamic = "force-dynamic";
+
 export async function main() {
     try {
         await prisma.$connect();
@@ -17,11 +21,12 @@ export const GET = async (req: Request, res: NextResponse) => {
     try { 
         console.time('start') 
         await main();  
-        const posts = await prisma.order.findMany({
+        // Cancelled and deleted orders stay in the database, in the archive (/archive): not in this list.
+        const posts = (await prisma.order.findMany({
             orderBy: {
                 id: 'desc'
               }
-        }); 
+        })).filter((order) => !order.archived); 
         console.timeEnd('start') 
 
         

@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { refuseArchived } from '../../../utils/archivedGuard';
 
 const prisma = new PrismaClient();
 
@@ -20,6 +21,10 @@ export async function PATCH(req, { params }) {
     if (!order) {
       return Response.json({ error: 'Order not found' }, { status: 404 });
     }
+
+    // Cancelled or deleted: kept in the Archive as it was.
+    const refused = refuseArchived(order);
+    if (refused) return refused;
 
     const currentUserInfo = Array.isArray(order.userInfo) ? order.userInfo : [];
 

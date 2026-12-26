@@ -4,7 +4,16 @@ import Link from "next/link";
 import ExportButton from "../components/ExportExcel";
 import { useState, useEffect } from "react";
 import { SALE_STATUS, statusClass, moneyRange, when, scentoOneOrderUrl } from "../utils/scentoOneView";
+import { customerName, lineMark } from "../utils/orderLines";
 import { redirect, useRouter } from 'next/navigation';
+
+/** A click anywhere on a row opens it; buttons, fields and links in the row keep their own job. Ctrl/⌘-click opens a new tab. */
+const openRow = (e, href) => {
+  if (e.target.closest("a, button, input, select, textarea, label")) return;
+  if (window.getSelection()?.toString()) return;
+  if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(href, "_blank");
+  else window.location.href = href;
+};
 
 
 
@@ -24,6 +33,8 @@ const page = () => {
   const [oneOrders, setOneOrders] = useState<any[] | null>(null);
   const [oneLimit, setOneLimit] = useState(0);
   const [oneError, setOneError] = useState("");
+  // The order being cancelled or deleted (its buttons wait).
+  const [busy, setBusy] = useState(null);
 
 
   const filteredData = allTemp?.filter((post) => {
@@ -76,6 +87,15 @@ const page = () => {
     setUpdatedNums((prev) => ({ ...prev, [id]: value }));
   };
 
+  // Refused because the order was cancelled or deleted meanwhile (for example in
+  // SCENTO ONE): it is in the Archive, so it leaves this list.
+  const leftForArchive = (status, data, id) => {
+    if (status !== 409 || !data?.archived) return false;
+    alert(data.error);
+    setTemp((prev) => prev.filter((order) => order.id !== id));
+    return true;
+  };
+
   const handleUpdate = async (id) => {
     const numToUpdate = updatedNums[id]; // Get the updated number
 
@@ -99,7 +119,7 @@ const page = () => {
           localStorage.setItem("submittedPosts", JSON.stringify(updatedState));
           return updatedState;
         });
-      } else {
+      } else if (!leftForArchive(response.status, result, id)) {
         console.error("Failed to update receipt number:", result);
       }
     } catch (error) {
@@ -163,7 +183,7 @@ const page = () => {
             order.id === id ? { ...order, paid: true } : order
           )
         );
-      } else {
+      } else if (!leftForArchive(response.status, await response.json().catch(() => ({})), id)) {
         console.error("Failed to update payment status.");
       }
     } catch (error) {
@@ -185,7 +205,7 @@ const page = () => {
             order.id === id ? { ...order, fulfillment: true } : order
           )
         );
-      } else {
+      } else if (!leftForArchive(response.status, await response.json().catch(() => ({})), id)) {
         console.error("Failed to update fulfillment status.");
       }
     } catch (error) {
@@ -198,98 +218,35 @@ const page = () => {
 
 
 
-  const handleDeleteOrder = async (id) => {
-    const confirmDelete = window.confirm("Are you sure you want to delete this order?");
-    if (!confirmDelete) return; // If user clicks Cancel, stop the function
+  // Cancel or delete: nothing is erased. The order moves to the Archive (shared with
+  // SCENTO ONE) and its pieces go back to the stock, once, on the server.
+  const archiveOrder = async (post, reason) => {
+    const name = customerName(post);
+    const question =
+      reason === "cancelled"
+        ? `Cancel order #${post.oid}${name ? ` of ${name}` : ""}?\n\nIts pieces go back to the stock and the order moves to the Archive.\n\nReason (optional):`
+        : `Delete order #${post.oid}${name ? ` of ${name}` : ""}?\n\nFor a test or a double order. Its pieces go back to the stock, and the order is kept in the Archive, marked "Deleted".\n\nReason (optional):`;
+    const note = window.prompt(question, "");
+    if (note === null) return; // "Cancel" in the box: nothing happens
 
-    let data
-
+    setBusy(post.id);
     try {
-      const response = await fetch(`/api/order/${id}`, {
-        method: "GET",
+      const response = await fetch(`/api/order/${post.id}/archive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason, note, seen: (post.userInfo || []).map(lineMark) }),
       });
-
-      if (response.ok) {
-        data = await response.json(); // Parse the response JSON
-        console.log("Order data:", data);   // Log the data
-      } else {
-        console.error("Failed to get order");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        alert(data.error || "It could not be done. Please try again.");
+        return;
       }
+      setTemp((prev) => prev.filter((order) => order.id !== post.id));
+      if (data.stockNote) alert(data.stockNote);
     } catch (error) {
-      console.error("Error get order:", error);
-    }
-
-
-
-
-
-
-
-    if (Array.isArray(data.userInfo)) {
-      for (const item of data.userInfo) {
-
-
-        if (item.type === "single") {
-          // Case 1: Single product, no colors or sizes
-          await fetch(`api/stock3`, {
-            method: "PATCH",
-            headers: {
-              'Content-Type': 'text/plain',
-            },
-            body: `${item._id || item.id},${item.quantity}`,
-          });
-
-        } else if (item.type === "collection") {
-          const hasSizes = item.selectedSize && item.selectedSize.length > 0;
-
-          if (hasSizes) {
-            // Case 3: Collection with color and sizes
-            const payload = `${item._id || item.id},${item.quantity},${item.selectedColor},${item.selectedSize}`;
-            console.log('PATCH to api/stock5 with payload:', payload);
-
-            await fetch(`api/stock5`, {
-              method: "PATCH",
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: payload,
-            });
-          } else {
-            // Case 2: Collection with color only (no sizes)
-            const payload = `${item._id || item.id},${item.quantity},${item.selectedColor}`;
-            console.log('PATCH to api/stock4 with payload:', payload);
-
-            await fetch(`api/stock4`, {
-              method: "PATCH",
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: payload,
-            });
-          }
-
-
-        }
-
-
-      }
-
-    }
-
-    try {
-      const response = await fetch(`/api/order/${id}`, {
-        method: "DELETE",
-      });
-
-      if (response.ok) {
-        console.log("Order deleted and stock restored");
-        // Refresh orders after deletion
-        window.location.replace("/reservation");
-      } else {
-        console.error("Failed to delete order");
-      }
-    } catch (error) {
-      console.error("Error deleting order:", error);
+      alert("No connection. Please try again.");
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -375,6 +332,9 @@ const calculateOrderTotal = async (order) => {
           SCENTO ONE orders{oneOrders ? ` (${oneOrders.length})` : ""}
           {onePending > 0 && <span className="ml-2 px-2 rounded bg-yellow-300 text-black">{onePending} pending</span>}
         </button>
+        <a href="/archive" className="bg-gray-700 px-3 py-2 text-sm" title="Cancelled and deleted orders, and products removed from orders">
+          Archive
+        </a>
       </div>
       <div className="flex justify-end items-center space-x-2 mb-4">
         <input
@@ -411,7 +371,7 @@ const calculateOrderTotal = async (order) => {
         )}
       </div>
       {view === "website" ? (
-      <table className="table table-striped ">
+      <table className="table table-striped table-hover">
         <thead>
           <tr>
             <th scope="col">Order #</th>
@@ -428,7 +388,7 @@ const calculateOrderTotal = async (order) => {
         <tbody>
           {filteredData?.length > 0 ? (
             filteredData.map((post) => (
-              <tr key={post.id}>
+              <tr key={post.id} onClick={(e) => openRow(e, `/order?id=${post.id}`)} style={{ cursor: "pointer" }} title="Open this order">
                 <td>{post.oid}</td>
                 <td>
                   {submittedPosts[post.id] ? (
@@ -474,8 +434,18 @@ const calculateOrderTotal = async (order) => {
                     View
                   </a>
                   <button
-                    onClick={() => handleDeleteOrder(post.id)}
+                    onClick={() => archiveOrder(post, "cancelled")}
+                    disabled={busy === post.id}
+                    className="bg-yellow-500 text-black p-1 w-14 h-8 "
+                    title="Cancel the order: its pieces go back to the stock, the order moves to the Archive"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => archiveOrder(post, "deleted")}
+                    disabled={busy === post.id}
                     className="bg-red-500 text-white p-1 w-14 h-8 "
+                    title="Delete (a test or double order): its pieces go back to the stock, the order is kept in the Archive"
                   >
                     Delete
                   </button>
@@ -499,7 +469,7 @@ const calculateOrderTotal = async (order) => {
             ))
           ) : (
             <tr>
-              <td colSpan={8} className="text-center">
+              <td colSpan={9} className="text-center">
                 No matching records found.
               </td>
             </tr>
@@ -515,7 +485,7 @@ const calculateOrderTotal = async (order) => {
           {oneError ? (
             <p className="text-red-600 font-bold">{oneError}</p>
           ) : (
-            <table className="table table-striped ">
+            <table className="table table-striped table-hover">
               <thead>
                 <tr>
                   <th scope="col">Order #</th>
@@ -535,7 +505,7 @@ const calculateOrderTotal = async (order) => {
                   </tr>
                 ) : oneFiltered.length > 0 ? (
                   oneFiltered.map((o) => (
-                    <tr key={o.id}>
+                    <tr key={o.id} onClick={(e) => openRow(e, `/scento-one-order?id=${o.id}`)} style={{ cursor: "pointer" }} title="Open this order">
                       <td className="font-mono">{o.number}</td>
                       <td>
                         <span className={`px-2 py-1 rounded whitespace-nowrap ${statusClass(o.status)}`}>

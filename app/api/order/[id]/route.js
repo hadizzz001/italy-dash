@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { refuseArchived } from '../../../utils/archivedGuard';
 
 const prisma = new PrismaClient();
 
@@ -30,11 +31,17 @@ export async function GET(request, { params }) {
 export async function PATCH(request, { params }) {
   const { id } = params;
   const body = await request.json(); // Parse the JSON body
+  // The archive notes are written only by the archive routes.
+  const { archived: _archived, removed: _removed, ...data } = body || {};
 
   try {
+    // Cancelled or deleted: kept in the Archive as it was.
+    const refused = refuseArchived(await prisma.order.findUnique({ where: { id } }));
+    if (refused) return refused;
+
     const updatedOrder = await prisma.order.update({
       where: { id },
-      data: body, // Pass dynamic fields (e.g., { paid: true } or { fulfillment: true })
+      data, // Pass dynamic fields (e.g., { paid: true } or { fulfillment: true })
     });
 
     return new Response(JSON.stringify(updatedOrder), { status: 200 });
@@ -45,25 +52,5 @@ export async function PATCH(request, { params }) {
 }
 
 
-
-
-
-export async function DELETE(request, { params }) {
-  const { id } = params;
-
-  try {  
-    await prisma.order.delete({
-      where: { id },
-    });
-
-    return new Response(
-      JSON.stringify({ message: "Order deleted and stock restored" }),
-      { status: 200 }
-    );
-  } catch (error) {
-    console.error("Error deleting order:", error);
-    return new Response(JSON.stringify({ error: "Internal Server Error" }), {
-      status: 500,
-    });
-  }
-}
+// Orders are never erased any more: cancelling or deleting one moves it to the
+// archive and gives its stock back (POST /api/order/[id]/archive).

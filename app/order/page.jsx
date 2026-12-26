@@ -5,6 +5,8 @@ import { useSearchParams } from 'next/navigation'
 import { useState, useEffect } from "react";
 import { extractSku } from '../utils/sku';
 import { perTeStaffLabel } from '../utils/perTeCodes';
+import { ARCHIVE_WORDS, isArchived, lineMark } from '../utils/orderLines';
+import { when } from '../utils/scentoOneView';
 
 
 
@@ -33,6 +35,10 @@ const page = () => {
   const [remark, setRemark] = useState({ 
     apt: allTemp1?.remark || ''
   });
+  // Cancelling, deleting or removing a product is on its way (the buttons wait).
+  const [working, setWorking] = useState(false);
+  // Cancelled or deleted: kept in the Archive, and no longer changed.
+  const gone = isArchived(allTemp1) ? allTemp1.archived : null;
 
 
 
@@ -90,7 +96,9 @@ const page = () => {
         console.log("Done!");
 
       } else {
-        console.error("Failed to update status.");
+        const data = await response.json().catch(() => ({}));
+        alert(data.error || "It could not be saved. Please try again.");
+        if (data.archived) window.location.replace("/order?id=" + search);
       }
     } catch (error) {
       console.error("Error updating order:", error);
@@ -110,6 +118,18 @@ const page = () => {
 
   const handleAddProduct = async () => {
     if (!selectedProduct || qty < 1) return;
+
+    // Still open? An order cancelled meanwhile (for example in SCENTO ONE) takes no more stock.
+    const fresh = await fetch(`/api/order/${search}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!fresh) {
+      alert("No connection. Please try again.");
+      return;
+    }
+    if (isArchived(fresh)) {
+      alert(`Order #${fresh.oid} was ${fresh.archived.reason === "deleted" ? "deleted" : "cancelled"} meanwhile (it is in the Archive): nothing was added.`);
+      window.location.replace(`/order?id=${search}`);
+      return;
+    }
 
     const id = selectedProduct.id || selectedProduct._id;
     let stockUrl = '';
@@ -155,13 +175,17 @@ const page = () => {
 
 
     try {
-      await fetch(`/api/order3/${search}`, {
+      const response = await fetch(`/api/order3/${search}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({ newItem }),
       });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        alert(`${data.error || "The product could not be added to the order."}\n\n${qty} piece(s) of ${selectedProduct.title} were already taken from the stock: correct the stock on the product's page.`);
+      }
     } catch (error) {
       alert(`Order update failed: ${error.message}`);
     }
@@ -251,71 +275,61 @@ const page = () => {
 
 
 
+  // Remove one product: on the server, its pieces go back to the stock and the line
+  // is kept in the Archive (the order's "removed" list). Nothing is erased.
   const handleDeleteOrder = async (item, idx) => {
-    const confirmDelete = window.confirm("Are you sure you want to delete this order?");
+    const confirmDelete = window.confirm(`Remove ${item.quantity} × ${item.title} from this order?\n\nIts pieces go back to the stock; the line is kept in the Archive.`);
     if (!confirmDelete) return;
 
-
-    if (item.type === "single") {
-      await fetch(`api/stock3`, {
-        method: "PATCH",
-        headers: {
-          'Content-Type': 'text/plain',
-        },
-        body: `${item._id || item.id},${item.quantity}`,
-      });
-
-    } else if (item.type === "collection") {
-      const hasSizes = item.selectedSize && item.selectedSize.length > 0;
-
-      if (hasSizes) {
-        // Case 3: Collection with color and sizes
-        const payload = `${item._id || item.id},${item.quantity},${item.selectedColor},${item.selectedSize}`;
-        console.log('PATCH to api/stock5 with payload:', payload);
-
-        await fetch(`api/stock5`, {
-          method: "PATCH",
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: payload,
-        });
-      } else {
-        // Case 2: Collection with color only (no sizes)
-        const payload = `${item._id || item.id},${item.quantity},${item.selectedColor}`;
-        console.log('PATCH to api/stock4 with payload:', payload);
-
-        await fetch(`api/stock4`, {
-          method: "PATCH",
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: payload,
-        });
-      }
-    }
-
-
-
-
+    setWorking(true);
     try {
-      const response = await fetch(`/api/order4`, {
-        method: "PATCH",
-        headers: {
-          'Content-Type': 'text/plain',
-        },
-        body: `${search},${idx}`,
+      const response = await fetch(`/api/order/${search}/line`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ index: idx, seen: lineMark(item) }),
       });
-
-      if (response.ok) {
-        console.log("Order deleted and stock restored");
-        // Refresh orders after deletion
-        window.location.replace("/order?id=" + search);
-      } else {
-        console.error("Failed to delete order");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        alert(data.error || "It could not be removed. Please try again.");
+        return;
       }
+      if (data.stockNote) alert(data.stockNote);
+      window.location.replace("/order?id=" + search);
     } catch (error) {
-      console.error("Error deleting order:", error);
+      alert("No connection. Please try again.");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  // Cancel or delete the whole order: it moves to the Archive (shared with SCENTO ONE)
+  // and its pieces go back to the stock, once, on the server.
+  const handleArchive = async (reason) => {
+    const question =
+      reason === "cancelled"
+        ? `Cancel order #${allTemp1.oid}?\n\nIts pieces go back to the stock and the order moves to the Archive.\n\nReason (optional):`
+        : `Delete order #${allTemp1.oid}?\n\nFor a test or a double order. Its pieces go back to the stock, and the order is kept in the Archive, marked "Deleted".\n\nReason (optional):`;
+    const note = window.prompt(question, "");
+    if (note === null) return; // "Cancel" in the box: nothing happens
+
+    setWorking(true);
+    try {
+      const response = await fetch(`/api/order/${search}/archive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason, note, seen: (allTemp1.userInfo || []).map(lineMark) }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        alert(data.error || "It could not be done. Please try again.");
+        return;
+      }
+      if (data.stockNote) alert(data.stockNote);
+      window.location.replace("/order?id=" + search);
+    } catch (error) {
+      alert("No connection. Please try again.");
+    } finally {
+      setWorking(false);
     }
   };
 
@@ -401,7 +415,33 @@ const calculateOrderTotal = async (orders) => {
     <>
       <div className="bg-gray-100 h-screen py-8 text-[14px]">
         <div className="container mx-auto px-4">
-          <p className="font-bold mb-4">Order #: {allTemp1?.oid}</p> 
+          <a href={gone ? "/archive" : "/reservation"} className="inline-block bg-black px-3 py-2 mb-4">
+            {gone ? "← Archive" : "← Orders"}
+          </a>
+          <div className="flex flex-wrap items-center gap-3 mb-4">
+            <p className="font-bold m-0">Order #: {allTemp1?.oid}</p>
+            {gone && <span className="px-2 py-1 rounded bg-red-100 text-red-800 font-bold">{ARCHIVE_WORDS[gone.reason] || "Cancelled"}</span>}
+            {allTemp1 && !gone && (
+              <>
+                <button type="button" onClick={() => handleArchive("cancelled")} disabled={working} className="bg-yellow-500 text-black px-3 py-1 rounded">
+                  Cancel order
+                </button>
+                <button type="button" onClick={() => handleArchive("deleted")} disabled={working} className="bg-red-500 text-white px-3 py-1 rounded">
+                  Delete order
+                </button>
+              </>
+            )}
+          </div>
+          {gone && (
+            <div className="bg-red-50 border border-red-200 text-red-900 rounded p-3 mb-4">
+              <b>
+                {ARCHIVE_WORDS[gone.reason] || "Cancelled"} on {when(gone.at)} by {gone.by || "someone"}.
+              </b>{" "}
+              {gone.note ? `Reason: ${gone.note}. ` : ""}
+              {gone.stockNote || "Its pieces went back to the stock."} The order is kept in the{" "}
+              <a href="/archive" className="underline !text-red-800">Archive</a> and can no longer be changed.
+            </div>
+          )}
           <p className="font-bold mb-4">Receipt #: {allTemp1?.num}</p>
           <div className="flex flex-col md:flex-row gap-4">
             <div className="col-md-8">
@@ -464,7 +504,7 @@ const calculateOrderTotal = async (orders) => {
                             </td>
 
                             <td className="py-4">
-                              {allTemp1.userInfo.length > 1 && (
+                              {!gone && !working && allTemp1.userInfo.length > 1 && (
                                 <svg
                                   xmlns="http://www.w3.org/2000/svg"
                                   className="h-5 w-5 text-red-500 cursor-pointer"
@@ -492,6 +532,7 @@ const calculateOrderTotal = async (orders) => {
                     )}
                   </tbody>
                 </table>
+                {!gone && (
                 <button
                   onClick={() => {
                     fetchAvailableProducts();
@@ -501,9 +542,44 @@ const calculateOrderTotal = async (orders) => {
                 >
                   Add New Product
                 </button>
+                )}
 
 
               </div>
+              {Array.isArray(allTemp1?.removed) && allTemp1.removed.length > 0 && (
+                <div className="bg-white rounded-lg shadow-md p-6 mb-4">
+                  <h2 className="text-lg font-semibold mb-1">Removed products</h2>
+                  <p className="text-gray-600 mb-3">Kept for the record; their pieces went back to the stock.</p>
+                  <table className="w-full">
+                    <thead>
+                      <tr>
+                        <th className="text-left font-semibold">Product</th>
+                        <th className="text-left font-semibold">Color</th>
+                        <th className="text-left font-semibold">Size</th>
+                        <th className="text-left font-semibold">Quantity</th>
+                        <th className="text-left font-semibold">Removed</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...allTemp1.removed].reverse().map((r, i) => (
+                        <tr key={i} className="border-t">
+                          <td className="py-3">
+                            <span className="font-mono font-bold mr-2 px-2 py-1 bg-yellow-200 rounded">{extractSku(r.line) || 'NO CODE'}</span>
+                            <span className="font-semibold">{r.line?.title}</span>
+                          </td>
+                          <td className="py-3">{r.line?.selectedColor}</td>
+                          <td className="py-3">{r.line?.selectedSize}</td>
+                          <td className="py-3">{r.line?.quantity}</td>
+                          <td className="py-3">
+                            {when(r.at)}
+                            <div className="text-gray-500">{r.by}</div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
             <div className="col-md-4">
               <div className="bg-white rounded-lg shadow-md p-6">
@@ -516,6 +592,7 @@ const calculateOrderTotal = async (orders) => {
   <input
     type="text"
     className="border p-1 w-1/2"
+    disabled={!!gone}
     value={editableData.fname}
     onChange={(e) => handleFieldChange("fname", e.target.value)}
   />
@@ -525,6 +602,7 @@ const calculateOrderTotal = async (orders) => {
   <input
     type="text"
     className="border p-1 w-1/2"
+    disabled={!!gone}
     value={editableData.lname}
     onChange={(e) => handleFieldChange("lname", e.target.value)}
   />
@@ -536,6 +614,7 @@ const calculateOrderTotal = async (orders) => {
                       <input
                         type="text"
                         className="border p-1 w-1/2"
+                        disabled={!!gone}
                         value={editableData.phone}
                         onChange={(e) => handleFieldChange("phone", e.target.value)}
                       />
@@ -551,6 +630,7 @@ const calculateOrderTotal = async (orders) => {
                       <input
                         type="text"
                         className="border p-1 w-1/2"
+                        disabled={!!gone}
                         value={editableData.city}
                         onChange={(e) => handleFieldChange("city", e.target.value)}
                       />
@@ -561,6 +641,7 @@ const calculateOrderTotal = async (orders) => {
                       <input
                         type="text"
                         className="border p-1 w-1/2"
+                        disabled={!!gone}
                         value={editableData.address}
                         onChange={(e) => handleFieldChange("address", e.target.value)}
                       />
@@ -571,6 +652,7 @@ const calculateOrderTotal = async (orders) => {
                       <input
                         type="text"
                         className="border p-1 w-1/2"
+                        disabled={!!gone}
                         value={editableData.apt}
                         onChange={(e) => handleFieldChange("apt", e.target.value)}
                       />
@@ -598,11 +680,13 @@ const calculateOrderTotal = async (orders) => {
                     <div className="mt-4">
 <textarea
   value={remark}
+  disabled={!!gone}
   onChange={handleRemarkChange}
   placeholder="Enter remark"
   className="border p-1 w-full"
 />
 
+                      {!gone && (
                       <div className="mt-2"> 
                         <button
                           onClick={handleSaveCustomerDetails}
@@ -611,6 +695,7 @@ const calculateOrderTotal = async (orders) => {
                           Save
                         </button>
                       </div>
+                      )}
                     </div>
                   </>
                 ) : (

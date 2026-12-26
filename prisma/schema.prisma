@@ -47,6 +47,10 @@ model Order {
   remark      String?
   fulfillment Boolean @default(false)
   date        String
+  /// Cancelled or deleted: { reason, at, by, note }. The order stays here, in the archive (shared with SCENTO ONE).
+  archived    Json?
+  /// Products removed from the order, kept for the archive: [{ line, at, by }].
+  removed     Json?
 }
 
 model Review {

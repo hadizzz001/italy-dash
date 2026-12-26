@@ -3,7 +3,8 @@
 // portal orders change it at any moment, so every change made here is either a
 // "compare and set" (written only if the stock is still the number just read)
 // or an atomic $inc. A change can never undo an order placed at the same moment.
-// Server-only: used by the /api/stock* routes and the product update route.
+// Server-only: used by the /api/stock* routes, the product update route and the
+// order archive (orderArchiveDb.js: cancelling an order or removing a line gives stock back).
 import prisma from '../libs/prismadb';
 
 const TRIES = 8;
