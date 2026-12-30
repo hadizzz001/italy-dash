@@ -1,3 +1,4 @@
+import { holdOn } from './onHold';
 import { SCENTO_ONE_CODES } from './scentoOneCodes';
 // SDI codes look like SDIL001, SDIG016, SDIU059.
 const SDI_RE = /\bSDI[A-Z]{1,2}\d{3}\b/i;
@@ -13,3 +14,7 @@ export function extractSku(item) {
   const m = text.match(SDI_RE);
   return m ? m[0].toUpperCase() : '';
 }
+
+/** Why the shop does not sell a product now ('Coming Soon', 'Out of Stock'), otherwise '' (see onHold.js). */
+export const onHold = (product) =>
+  holdOn(extractSku(product), String(product.description || '').replace(/<[^>]+>/g, ' '), product.title);

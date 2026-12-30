@@ -1,4 +1,5 @@
-// SDI codes from SCENTO ONE, the official product list (checked 14 Dec 2026).
+// SDI codes from SCENTO ONE, the official product list (checked against the January 2027
+// catalogue on 28 Dec 2026). A code's number is the end of the barcode: SDIU026 = 5282033026.
 // Key: the product's database id. These codes win over anything typed in the
 // dashboard, because SCENTO ONE is the source of truth for warehouse codes.
 // A product that is not listed here falls back to its SDI code box, then to
@@ -13,7 +14,7 @@ export const SCENTO_ONE_CODES = {
   '689a479e47dc034ac7819bef': 'SDIG023', // Scento d'Italia Dior Sauvage
   '68d0d8f1cf65ca385ff58a53': 'SDIG024', // Scento d'Italia Paco Rabanne Phantom
   '68d0d78fecab8453aebbbde7': 'SDIG025', // Scento d'Italia Dior Homme Intense 2011
-  '689a48e3bc61ce237140a786': 'SDIG026', // Scento d'Italia Rusace Amalfi
+  '689a48e3bc61ce237140a786': 'SDIU026', // Scento d'Italia Rusace Amalfi
   '689a4928ce35174fe8008abb': 'SDIG027', // Scento d'Italia Paco Rabanne Invictus
   '689a498347dc034ac7819bf0': 'SDIG028', // Scento d'Italia Tom Ford Black Orchid Men
   '689a49bcbc61ce237140a787': 'SDIG029', // Scento d'Italia Chanel Bleu De Chanel

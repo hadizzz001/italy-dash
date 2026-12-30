@@ -3,7 +3,7 @@
 import React from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useState, useEffect } from "react";
-import { extractSku } from '../utils/sku';
+import { extractSku, onHold } from '../utils/sku';
 import { perTeStaffLabel } from '../utils/perTeCodes';
 import { ARCHIVE_WORDS, isArchived, lineMark } from '../utils/orderLines';
 import { when } from '../utils/scentoOneView';
@@ -227,6 +227,8 @@ const page = () => {
     const data = await res.json();
 
     const inStock = data.filter(product => {
+      if (onHold(product)) return false; // not for sale now, whatever is left
+
       if (product.type === 'single') {
         return product.stock > 0;
       }

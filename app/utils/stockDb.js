@@ -6,16 +6,20 @@
 // Server-only: used by the /api/stock* routes, the product update route and the
 // order archive (orderArchiveDb.js: cancelling an order or removing a line gives stock back).
 import prisma from '../libs/prismadb';
+import { onHold } from './sku';
 
 const TRIES = 8;
 const fail = (status, error) => ({ ok: false, status, error });
 
-// Single products keep their stock as text ("12").
+// Single products keep their stock as text ("12"). Pieces are taken (delta below 0) for an order
+// only: never of a product that must not be ordered now (onHold.js), whatever is left.
 export async function changeSingleStock(id, delta) {
   if (!/^[a-f0-9]{24}$/i.test(String(id || '')) || !Number.isInteger(delta) || delta === 0) return fail(400, 'Invalid stock or quantity');
   for (let i = 0; i < TRIES; i++) {
-    const product = await prisma.product.findUnique({ where: { id }, select: { stock: true, type: true } });
+    const product = await prisma.product.findUnique({ where: { id }, select: { id: true, title: true, sku: true, description: true, stock: true, type: true } });
     if (!product) return fail(404, 'Product not found');
+    const hold = delta < 0 && onHold(product);
+    if (hold) return fail(409, `${product.title} cannot be ordered now: ${hold}.`);
     if (product.type !== 'single') return fail(400, 'Invalid product type');
     const have = parseInt(product.stock, 10);
     if (Number.isNaN(have)) return fail(400, 'Invalid stock or quantity');

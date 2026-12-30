@@ -6,7 +6,7 @@ import dynamic from 'next/dynamic';
 import 'react-quill/dist/quill.snow.css';
 import { ChevronDownIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import ExportToExcel from '../components/ExportToExcel';
-import { extractSku } from '../utils/sku';
+import { extractSku, onHold } from '../utils/sku';
 
 const ReactQuill = dynamic(() => import('react-quill'), { ssr: false });
 
@@ -241,6 +241,7 @@ export default function ProductTable() {
           <tbody className="divide-y divide-gray-100">
             {filteredProducts.map((product) => {
               const code = extractSku(product);
+              const hold = onHold(product);
               const colors = product.type === 'single' ? [] : colorsOf(product);
               const stock = stockOf(product);
               const isOut = stock <= 0;
@@ -248,7 +249,10 @@ export default function ProductTable() {
 
               return (
                 <tr key={product.id} className={`text-[13px] ${isOut ? 'bg-red-50' : isLow ? 'bg-amber-50' : 'hover:bg-gray-50'}`}>
-                  <td className={`${TD} font-medium`}>{product.title}</td>
+                  <td className={`${TD} font-medium`}>
+                    {product.title}
+                    {hold && <span className={`${BADGE} ml-2 bg-gray-700 text-white`}>{hold} on the shop, not for sale</span>}
+                  </td>
                   <td className={`${TD} whitespace-nowrap font-mono`}>
                     {code || <span className={`${BADGE} bg-red-100 font-sans text-red-700`}>Missing</span>}
                   </td>
@@ -316,7 +320,7 @@ export default function ProductTable() {
 
 function EditProductForm({ product, onCancel, onSave }) {
   const [title, setTitle] = useState(product.title);
-  const [stock, setStock] = useState(product.stock || "0");
+  const [stock, setStock] = useState(String(parseInt(product.stock) || 0));
   const [img, setImg] = useState(product.img || []);
   const [description, setDescription] = useState(product.description);
   const [categories, setCategories] = useState([]);
@@ -535,10 +539,14 @@ function EditProductForm({ product, onCancel, onSave }) {
         {type === "single" && (
           <div className="mb-4">
             <label className="block text-sm font-medium text-gray-700">Stock</label>
+            {/* Opening the box selects the number, so typing replaces it. A stock saved as
+                "0150" is sold by the shop as 150 pieces. */}
             <input
               type="number"
+              min={0}
               value={stock}
-              onChange={(e) => setStock(e.target.value)}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setStock(e.target.value.replace(/^0+(?=\d)/, ''))}
               className="w-full border p-2"
               required
             />

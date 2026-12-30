@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { withPriceNow } from '../../utils/newPrice';
 
 const prisma = new PrismaClient();
 
@@ -63,7 +64,7 @@ export async function GET(req) {
       orderBy: { id: 'desc' }
     });
 
-    return new Response(JSON.stringify(products), {
+    return new Response(JSON.stringify(products.map(withPriceNow)), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });

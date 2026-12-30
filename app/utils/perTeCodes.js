@@ -1,6 +1,6 @@
 // STAFF ONLY: Per Te fragrance name -> PT code. Never import this file
 // from a page or component that runs in the customer's browser.
-// Source: SCENTO D'ITALIA | PER TE order list, 12 December 2026.
+// Source: the final Per Te catalogue of January 2027 (received on 28 December 2026).
 // Five fragrances are on the list twice: "A" is the first code, "B" the second.
 export const PER_TE_CODES = {
   "Christian Dior Sauvage Elixir A": "PT001",
@@ -139,10 +139,23 @@ export const PER_TE_CODES = {
   "Christian Dior Purple Oud": "PT135",
   "Yves Saint Laurent Black Opium Extreme": "PT136",
   "Cartier Déclaration Parfum": "PT137",
-  "Lancôme Poême": "PT138",
+  "Lancôme Poème": "PT138",
   "Estée Lauder Pleasures": "PT139",
+  "Paradiso": "PT140",
+  "Penhaligon’s The Coveted Duchess Rose": "PT141",
+  "Yves Saint Laurent Tuxedo": "PT142",
+  "Montblanc Explorer": "PT143",
+  "Amouage Honour Woman": "PT144",
+  "Clive Christian Blonde Amber": "PT145",
+  "Kayali Lovefest Burning Cherry 48": "PT146",
+  "Amouage Interlude Black Iris Man": "PT147",
+  "Amouage Sunshine Man": "PT148",
+  "Amouage Homage Woman": "PT149",
+  "Azzaro Chrome Legend": "PT154",
+  "Jacques Bogart Silver Scent": "PT155",
+  "Lancôme Trésor Midnight Rose": "PT156",
 };
 
 // "Christian Dior Sauvage" -> "PT058 · Christian Dior Sauvage"
 export const perTeStaffLabel = (name) =>
-  `${PER_TE_CODES[name] || 'NO PT CODE'} · ${name}`;
+  `${PER_TE_CODES[name.replace(/^Scento d['’]Italia /i, '')] || 'NO PT CODE'} · ${name}`;
